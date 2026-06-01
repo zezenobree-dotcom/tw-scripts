@@ -11,6 +11,12 @@
   const resName = { wood: "Mad.", stone: "Arg.", iron: "Fer." };
   const resIcon = { wood: "🌲", stone: "🧱", iron: "⚙️" };
 
+  // Parse recursos — aceita .res, .warn e .warn_90
+  function parseRes(td, type) {
+    const el = td?.querySelector(`[class*="${type}"]`);
+    return parseInt(el?.textContent.replace(/\./g,"").replace(/[^\d]/g,"")) || 0;
+  }
+
   // Stats de tropas — usados no analisador e simulador
   const UNIT_STATS = {
     spear:   { name:"Lanceiro",          atk:10,  defI:15,  defC:45,  defA:20  },
@@ -205,9 +211,9 @@
       const y = coordMatch ? parseInt(coordMatch[2]) : 0;
 
       const points  = parseInt(tds[2]?.textContent.replace(/\./g,"").replace(/[^\d]/g,"")) || 0;
-      const wood    = parseInt(tds[3]?.querySelector(".res.wood")?.textContent.replace(/\./g,"").replace(/[^\d]/g,""))  || 0;
-      const stone   = parseInt(tds[3]?.querySelector(".res.stone")?.textContent.replace(/\./g,"").replace(/[^\d]/g,"")) || 0;
-      const iron    = parseInt(tds[3]?.querySelector(".res.iron")?.textContent.replace(/\./g,"").replace(/[^\d]/g,""))  || 0;
+      const wood    = parseRes(tds[3], 'wood');
+      const stone   = parseRes(tds[3], 'stone');
+      const iron    = parseRes(tds[3], 'iron');
       const storage = parseInt(tds[4]?.textContent.replace(/[^\d]/g,"")) || 1;
 
       const traderText   = tds[5]?.textContent.trim() || "0/0";
@@ -563,7 +569,7 @@
       await new Promise(r => setTimeout(r, 200));
     }
 
-    // Calcular necessidades
+    // Calcular necessidades dos recetores
     receivers.forEach(v => {
       if (!v.nextBuild) return;
       v.needWood  = Math.max(0, v.nextBuild.wood  + MIN_RESERVE - v.wood);
@@ -571,14 +577,22 @@
       v.needIron  = Math.max(0, v.nextBuild.iron  + MIN_RESERVE - v.iron);
     });
 
-    // Doadoras: aldeias com mercadores disponíveis e excesso acima de MIN_RESERVE + necessidade própria
+    // Garantir que todas as aldeias têm needWood/Stone/Iron inicializados
+    villages.forEach(v => {
+      if (v.needWood  === undefined) v.needWood  = 0;
+      if (v.needStone === undefined) v.needStone = 0;
+      if (v.needIron  === undefined) v.needIron  = 0;
+    });
+
+    // Doadoras: aldeias com mercadores disponíveis e excesso acima de MIN_RESERVE
     const donors = villages.map(v => ({
       ...v,
       availWood:  Math.max(0, v.wood  - MIN_RESERVE - v.needWood),
       availStone: Math.max(0, v.stone - MIN_RESERVE - v.needStone),
       availIron:  Math.max(0, v.iron  - MIN_RESERVE - v.needIron),
       tradersUsed: 0,
-    })).filter(v => v.tradersAvail > 0 && (v.availWood > 0 || v.availStone > 0 || v.availIron > 0));
+    })).filter(v => v.tradersAvail > 0 && (v.availWood > 0 || v.availStone > 0 || v.availIron > 0))
+      .sort((a,b) => (b.availWood + b.availStone + b.availIron) - (a.availWood + a.availStone + a.availIron));
 
     const shipments = [];
     const donorMap  = {};
@@ -939,9 +953,9 @@
       const tds   = row.querySelectorAll("td");
       const id    = row.querySelector("[data-id]")?.dataset.id || "";
       const name  = row.querySelector(".quickedit-label")?.dataset.text || "";
-      const wood  = parseInt(tds[3]?.querySelector(".res.wood")?.textContent.replace(/\./g,"").replace(/[^\d]/g,""))  || 0;
-      const stone = parseInt(tds[3]?.querySelector(".res.stone")?.textContent.replace(/\./g,"").replace(/[^\d]/g,"")) || 0;
-      const iron  = parseInt(tds[3]?.querySelector(".res.iron")?.textContent.replace(/\./g,"").replace(/[^\d]/g,""))  || 0;
+      const wood  = parseRes(tds[3], 'wood');
+      const stone = parseRes(tds[3], 'stone');
+      const iron  = parseRes(tds[3], 'iron');
       const storage = parseInt(tds[4]?.textContent.replace(/[^\d]/g,"")) || 1;
       return { id, name, wood, stone, iron, storage };
     }).filter(v => v.id);
@@ -981,47 +995,7 @@
     panel.innerHTML = `
       <div style="background:#fff;border-radius:8px;padding:24px;width:940px;max-height:92vh;overflow-y:auto;box-shadow:0 4px 24px rgba(0,0,0,0.3);">
         <h2 style="margin:0 0 16px;font-size:18px;color:#333;">⚖️ Equilíbrio de Recursos</h2>
-
-        <!-- Resumo de totais -->
-        ${(() => {
-          const totalWood  = details.reduce((s,v) => s+v.wood,  0);
-          const totalStone = details.reduce((s,v) => s+v.stone, 0);
-          const totalIron  = details.reduce((s,v) => s+v.iron,  0);
-          const totalAll   = totalWood + totalStone + totalIron;
-          const avgWood    = Math.round(totalWood  / details.length);
-          const avgStone   = Math.round(totalStone / details.length);
-          const avgIron    = Math.round(totalIron  / details.length);
-          const woodPct    = totalAll > 0 ? Math.round(totalWood/totalAll*100)  : 0;
-          const stonePct   = totalAll > 0 ? Math.round(totalStone/totalAll*100) : 0;
-          const ironPct    = totalAll > 0 ? Math.round(totalIron/totalAll*100)  : 0;
-          return `
-          <div style="background:#e8f5e9;border-radius:6px;padding:14px;margin-bottom:12px;">
-            <div style="font-weight:bold;color:#2e7d32;margin-bottom:10px;">📦 Total de recursos em conta (${details.length} aldeias)</div>
-            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
-              <div style="background:#fff;border-radius:6px;padding:10px;text-align:center;border:1px solid #c8e6c9;">
-                <div style="font-size:11px;color:#888;margin-bottom:3px;">🌲 Madeira</div>
-                <div style="font-size:18px;font-weight:bold;color:#2e7d32;">${totalWood.toLocaleString()}</div>
-                <div style="font-size:11px;color:#888;">média ${avgWood.toLocaleString()} · ${woodPct}%</div>
-              </div>
-              <div style="background:#fff;border-radius:6px;padding:10px;text-align:center;border:1px solid #c8e6c9;">
-                <div style="font-size:11px;color:#888;margin-bottom:3px;">🧱 Argila</div>
-                <div style="font-size:18px;font-weight:bold;color:#795548;">${totalStone.toLocaleString()}</div>
-                <div style="font-size:11px;color:#888;">média ${avgStone.toLocaleString()} · ${stonePct}%</div>
-              </div>
-              <div style="background:#fff;border-radius:6px;padding:10px;text-align:center;border:1px solid #c8e6c9;">
-                <div style="font-size:11px;color:#888;margin-bottom:3px;">⚙️ Ferro</div>
-                <div style="font-size:18px;font-weight:bold;color:#546e7a;">${totalIron.toLocaleString()}</div>
-                <div style="font-size:11px;color:#888;">média ${avgIron.toLocaleString()} · ${ironPct}%</div>
-              </div>
-              <div style="background:#fff;border-radius:6px;padding:10px;text-align:center;border:1px solid #c8e6c9;">
-                <div style="font-size:11px;color:#888;margin-bottom:3px;">📊 Total</div>
-                <div style="font-size:18px;font-weight:bold;color:#333;">${totalAll.toLocaleString()}</div>
-                <div style="font-size:11px;color:#888;">média ${Math.round(totalAll/details.length).toLocaleString()}</div>
-              </div>
-            </div>
-          </div>
-          `;
-        })()}
+        <div style="background:#f0f4ff;border-radius:6px;padding:14px;margin-bottom:12px;">
           <div style="font-weight:bold;color:#333;margin-bottom:10px;">🎯 Alvo por recurso <span style="font-weight:normal;font-size:12px;color:#888;">(soma deve ser 100%)</span></div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;">
             ${['wood','stone','iron'].map(r=>`
@@ -1114,6 +1088,23 @@
     `;
 
     document.body.appendChild(panel);
+
+    // Inserir resumo de totais no topo após append
+    const totalWood  = details.reduce((s,v) => s+v.wood,  0);
+    const totalStone = details.reduce((s,v) => s+v.stone, 0);
+    const totalIron  = details.reduce((s,v) => s+v.iron,  0);
+    const totalAll   = totalWood + totalStone + totalIron;
+    const summaryEl  = document.createElement("div");
+    summaryEl.style.cssText = "background:#e8f5e9;border-radius:6px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;";
+    summaryEl.innerHTML = `
+      <span style="font-weight:bold;color:#2e7d32;font-size:12px;">📦 Total em conta (${details.length} aldeias):</span>
+      <span style="font-size:12px;">🌲 <b>${totalWood.toLocaleString()}</b> <span style="color:#888;font-size:11px;">(média ${Math.round(totalWood/details.length).toLocaleString()})</span></span>
+      <span style="font-size:12px;">🧱 <b>${totalStone.toLocaleString()}</b> <span style="color:#888;font-size:11px;">(média ${Math.round(totalStone/details.length).toLocaleString()})</span></span>
+      <span style="font-size:12px;">⚙️ <b>${totalIron.toLocaleString()}</b> <span style="color:#888;font-size:11px;">(média ${Math.round(totalIron/details.length).toLocaleString()})</span></span>
+      <span style="font-size:12px;color:#555;">📊 Total: <b>${totalAll.toLocaleString()}</b></span>
+    `;
+    panel.querySelector("h2").insertAdjacentElement("afterend", summaryEl);
+
     let currentTrades = [];
 
     function getWeights() { return { wood:parseInt(panel.querySelector("#w-wood").value), stone:parseInt(panel.querySelector("#w-stone").value), iron:parseInt(panel.querySelector("#w-iron").value) }; }
